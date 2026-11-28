@@ -1,14 +1,42 @@
-data "aws_caller_identity" "current" {}
-data "aws_elb_service_account" "current" {}
+# Bucket S3 applicatif (app/, logs/, backups/).
+# Learner Lab : bucket cree/supprime par l'AWS CLI (terraform_data + script),
+# puis lu par la data source ; toute la securite reste geree par Terraform.
 
-resource "aws_s3_bucket" "this" {
-  bucket        = "${var.name_prefix}-${var.bucket_suffix}-${data.aws_caller_identity.current.account_id}"
-  force_destroy = var.force_destroy
-  tags          = merge(var.tags, { Name = "${var.name_prefix}-${var.bucket_suffix}" })
+data "aws_caller_identity" "current" {}
+data "aws_region" "current" {}
+
+locals {
+  bucket_name = "${var.name_prefix}-${var.bucket_suffix}-${data.aws_caller_identity.current.account_id}"
+  script      = "${path.module}/scripts/s3-bucket.sh"
+}
+
+resource "terraform_data" "bucket" {
+  input = {
+    bucket        = local.bucket_name
+    region        = data.aws_region.current.name
+    force_destroy = var.force_destroy
+    script        = local.script
+  }
+
+  provisioner "local-exec" {
+    interpreter = ["bash", "-c"]
+    command     = "bash '${self.input.script}' create '${self.input.bucket}' '${self.input.region}'"
+  }
+
+  provisioner "local-exec" {
+    when        = destroy
+    interpreter = ["bash", "-c"]
+    command     = "bash '${self.input.script}' delete '${self.input.bucket}' '${self.input.region}' '${self.input.force_destroy}'"
+  }
+}
+
+data "aws_s3_bucket" "this" {
+  bucket     = terraform_data.bucket.output.bucket
+  depends_on = [terraform_data.bucket]
 }
 
 resource "aws_s3_bucket_public_access_block" "this" {
-  bucket                  = aws_s3_bucket.this.id
+  bucket                  = data.aws_s3_bucket.this.id
   block_public_acls       = true
   block_public_policy     = true
   ignore_public_acls      = true
@@ -16,22 +44,21 @@ resource "aws_s3_bucket_public_access_block" "this" {
 }
 
 resource "aws_s3_bucket_ownership_controls" "this" {
-  bucket = aws_s3_bucket.this.id
+  bucket = data.aws_s3_bucket.this.id
   rule {
-    object_ownership = "BucketOwnerEnforced" # ACL désactivées
+    object_ownership = "BucketOwnerEnforced"
   }
 }
 
 resource "aws_s3_bucket_versioning" "this" {
-  bucket = aws_s3_bucket.this.id
+  bucket = data.aws_s3_bucket.this.id
   versioning_configuration {
     status = "Enabled"
   }
 }
 
-# SSE-S3 (AES-256) : seul mode accepté par les journaux d'accès ALB, sans coût KMS.
 resource "aws_s3_bucket_server_side_encryption_configuration" "this" {
-  bucket = aws_s3_bucket.this.id
+  bucket = data.aws_s3_bucket.this.id
   rule {
     apply_server_side_encryption_by_default {
       sse_algorithm = "AES256"
@@ -40,16 +67,28 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "this" {
 }
 
 resource "aws_s3_bucket_lifecycle_configuration" "this" {
-  bucket = aws_s3_bucket.this.id
+  bucket = data.aws_s3_bucket.this.id
 
   rule {
-    id     = "expire-alb-logs"
+    id     = "expire-logs"
     status = "Enabled"
     filter {
-      prefix = "alb/"
+      prefix = "logs/"
     }
     expiration {
       days = var.logs_expiration_days
+    }
+  }
+
+  rule {
+    id     = "backups-to-ia"
+    status = "Enabled"
+    filter {
+      prefix = "backups/"
+    }
+    transition {
+      days          = var.transition_to_ia_days
+      storage_class = "STANDARD_IA"
     }
   }
 
@@ -74,8 +113,8 @@ data "aws_iam_policy_document" "bucket" {
     effect  = "Deny"
     actions = ["s3:*"]
     resources = [
-      aws_s3_bucket.this.arn,
-      "${aws_s3_bucket.this.arn}/*",
+      data.aws_s3_bucket.this.arn,
+      "${data.aws_s3_bucket.this.arn}/*",
     ]
     principals {
       type        = "*"
@@ -87,24 +126,10 @@ data "aws_iam_policy_document" "bucket" {
       values   = ["false"]
     }
   }
-
-  dynamic "statement" {
-    for_each = var.enable_alb_access_logs ? [1] : []
-    content {
-      sid       = "AllowAlbAccessLogs"
-      actions   = ["s3:PutObject"]
-      resources = ["${aws_s3_bucket.this.arn}/alb/AWSLogs/${data.aws_caller_identity.current.account_id}/*"]
-      principals {
-        type        = "AWS"
-        identifiers = [data.aws_elb_service_account.current.arn]
-      }
-    }
-  }
 }
 
 resource "aws_s3_bucket_policy" "this" {
-  bucket = aws_s3_bucket.this.id
-  policy = data.aws_iam_policy_document.bucket.json
-
+  bucket     = data.aws_s3_bucket.this.id
+  policy     = data.aws_iam_policy_document.bucket.json
   depends_on = [aws_s3_bucket_public_access_block.this]
 }

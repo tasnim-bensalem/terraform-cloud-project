@@ -1,9 +1,8 @@
-# test : validation fonctionnelle, proche de la prod mais réduit.
-# À détruire dès la fin de la démonstration.
-aws_region   = "eu-west-3"
+# test : validation fonctionnelle, proche de prod mais reduit.
+aws_region   = "us-east-1"
 project_name = "cloud5"
 environment  = "test"
-owner        = "equipe-cloud5"
+owner        = "tasnim-chaima"
 
 vpc_cidr         = "10.30.0.0/16"
 nat_gateway_mode = "single"

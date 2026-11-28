@@ -1,22 +1,22 @@
 variable "aws_region" {
-  description = "Région AWS de déploiement."
+  description = "Region AWS. Le Learner Lab n'autorise que us-east-1 et us-west-2."
   type        = string
-  default     = "eu-west-3"
+  default     = "us-east-1"
 
   validation {
-    condition     = can(regex("^[a-z]{2}-[a-z]+-[0-9]$", var.aws_region))
-    error_message = "aws_region doit être un code de région AWS valide (ex. eu-west-3)."
+    condition     = contains(["us-east-1", "us-west-2"], var.aws_region)
+    error_message = "Le Learner Lab n'autorise que us-east-1 ou us-west-2."
   }
 }
 
 variable "project_name" {
-  description = "Préfixe de nommage du projet."
+  description = "Prefixe de nommage du projet."
   type        = string
   default     = "cloud5"
 
   validation {
     condition     = can(regex("^[a-z][a-z0-9]{2,11}$", var.project_name))
-    error_message = "project_name : 3 à 12 caractères minuscules/chiffres, commençant par une lettre."
+    error_message = "project_name : 3 a 12 caracteres minuscules/chiffres, commencant par une lettre."
   }
 }
 
@@ -31,23 +31,22 @@ variable "environment" {
 }
 
 variable "owner" {
-  description = "Responsable de l'infrastructure (tag Owner), ex. nom de l'équipe ou du binôme."
+  description = "Responsable (tag Owner)."
   type        = string
 
   validation {
     condition     = length(trimspace(var.owner)) > 0
-    error_message = "owner ne doit pas être vide."
+    error_message = "owner ne doit pas etre vide."
   }
 }
 
 variable "vpc_cidr" {
-  description = "Bloc réseau principal du VPC."
+  description = "Bloc reseau du VPC (un /16 different par environnement)."
   type        = string
-  default     = "10.20.0.0/16"
 }
 
 variable "az_count" {
-  description = "Nombre de zones de disponibilité utilisées."
+  description = "Nombre de zones de disponibilite."
   type        = number
   default     = 2
 
@@ -58,21 +57,15 @@ variable "az_count" {
 }
 
 variable "nat_gateway_mode" {
-  description = "'single' (économique) ou 'one_per_az' (hautement disponible)."
+  description = "single (economique) ou one_per_az (haute disponibilite)."
   type        = string
   default     = "single"
 }
 
 variable "allowed_ingress_cidrs" {
-  description = "CIDR autorisés vers l'ALB."
+  description = "CIDR autorises vers l'ALB."
   type        = list(string)
   default     = ["0.0.0.0/0"]
-}
-
-variable "certificate_arn" {
-  description = "Certificat ACM optionnel pour activer HTTPS sur l'ALB."
-  type        = string
-  default     = null
 }
 
 variable "instance_type" {
@@ -90,7 +83,13 @@ variable "min_size" {
 variable "max_size" {
   description = "Nombre maximal d'instances."
   type        = number
-  default     = 4
+  default     = 3
+}
+
+variable "instance_profile_name" {
+  description = "Profil IAM des instances (Learner Lab : LabInstanceProfile)."
+  type        = string
+  default     = "LabInstanceProfile"
 }
 
 variable "db_instance_class" {
@@ -106,13 +105,13 @@ variable "db_multi_az" {
 }
 
 variable "db_backup_retention_days" {
-  description = "Rétention des sauvegardes RDS (jours)."
+  description = "Retention des sauvegardes RDS (jours)."
   type        = number
   default     = 1
 }
 
 variable "protect_resources" {
-  description = "Active les protections contre la suppression (ALB, RDS, bucket non vidé, snapshot final). true en prod."
+  description = "true en prod : deletion protection ALB/RDS, snapshot final, bucket jamais vide."
   type        = bool
   default     = false
 }

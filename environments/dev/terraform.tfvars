@@ -1,9 +1,8 @@
-# dev : développement et essais rapides, dimensionnement minimal.
-# Aucune valeur sensible dans ce fichier.
-aws_region   = "eu-west-3"
+# dev : dimensionnement minimal. Aucun secret ici.
+aws_region   = "us-east-1"
 project_name = "cloud5"
 environment  = "dev"
-owner        = "equipe-cloud5"
+owner        = "tasnim-chaima"
 
 vpc_cidr         = "10.20.0.0/16"
 nat_gateway_mode = "single"
