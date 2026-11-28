@@ -62,3 +62,11 @@ module "database" {
   skip_final_snapshot         = true
   tags                        = local.common_tags
 }
+
+module "storage" {
+  source = "../../modules/storage"
+
+  name_prefix   = local.name_prefix
+  force_destroy = true # dev : destroy vide et supprime le bucket
+  tags          = local.common_tags
+}

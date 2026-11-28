@@ -19,3 +19,8 @@ output "db_password" {
   value     = module.database.master_password
   sensitive = true
 }
+
+output "assets_bucket_name" {
+  description = "Bucket S3 applicatif."
+  value       = module.storage.bucket_name
+}

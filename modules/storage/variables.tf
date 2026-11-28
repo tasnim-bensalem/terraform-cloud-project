@@ -1,50 +1,50 @@
 variable "name_prefix" {
-  description = "Préfixe de nommage <projet>-<environnement>."
+  description = "Prefixe de nommage <projet>-<environnement>."
   type        = string
 }
 
 variable "bucket_suffix" {
-  description = "Suffixe du bucket (le nom final est <name_prefix>-<suffix>-<account_id> pour être unique au niveau mondial)."
+  description = "Suffixe du bucket. Nom final : <name_prefix>-<suffix>-<account_id>."
   type        = string
   default     = "assets"
 
   validation {
     condition     = can(regex("^[a-z0-9-]{3,20}$", var.bucket_suffix))
-    error_message = "bucket_suffix : 3 à 20 caractères parmi a-z, 0-9 et '-'."
+    error_message = "bucket_suffix : 3 a 20 caracteres parmi a-z, 0-9 et '-'."
   }
 }
 
 variable "force_destroy" {
-  description = "Autorise terraform destroy à vider le bucket (true en dev/test, false en prod)."
+  description = "Autorise destroy a vider le bucket. true en dev/test, false en prod."
   type        = bool
   default     = false
 }
 
-variable "enable_alb_access_logs" {
-  description = "Ajoute la politique autorisant l'ALB à écrire ses journaux sous le préfixe alb/."
-  type        = bool
-  default     = true
-}
-
-variable "logs_expiration_days" {
-  description = "Durée de conservation des journaux (préfixe alb/)."
+variable "transition_to_ia_days" {
+  description = "Jours avant passage des sauvegardes en STANDARD_IA."
   type        = number
   default     = 30
 
   validation {
-    condition     = var.logs_expiration_days >= 1
-    error_message = "logs_expiration_days doit être >= 1."
+    condition     = var.transition_to_ia_days >= 30
+    error_message = "S3 impose au moins 30 jours avant STANDARD_IA."
   }
 }
 
+variable "logs_expiration_days" {
+  description = "Duree de conservation des objets sous logs/."
+  type        = number
+  default     = 30
+}
+
 variable "noncurrent_version_expiration_days" {
-  description = "Durée de conservation des anciennes versions d'objets."
+  description = "Duree de conservation des anciennes versions."
   type        = number
   default     = 30
 }
 
 variable "tags" {
-  description = "Tags supplémentaires."
+  description = "Tags supplementaires."
   type        = map(string)
   default     = {}
 }
