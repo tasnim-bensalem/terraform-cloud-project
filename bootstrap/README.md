@@ -2,26 +2,32 @@
 
 À appliquer **une seule fois**, dans le compte qui héberge l'infrastructure partagée, avant les environnements.
 
-Crée le bucket S3 d'état `<projet>-tfstate-<account_id>` :
-
 | Exigence (§16.1) | Mise en œuvre |
 |---|---|
-| Stockage distant | Bucket S3 dédié |
+| Stockage distant | Bucket S3 `<projet>-tfstate-<account_id>` |
 | Chiffrement | SSE-KMS (clé `aws/s3`) + HTTPS obligatoire |
 | Versioning | Activé, anciennes versions gardées 90 jours |
 | Verrouillage | Verrou natif S3 (`use_lockfile = true`, Terraform ≥ 1.10), pas de DynamoDB |
 | Séparation dev/test/prod | Une clé par environnement (`dev/terraform.tfstate`, ...) |
 | Accès restreint | Bucket privé (blocage public, ACL désactivées), accessible seulement avec les identifiants du compte |
 
-**Contraintes Learner Lab** : création de rôles IAM et de fournisseur OIDC interdite, régions limitées à us-east-1 / us-west-2. Le bootstrap ne crée donc ni rôle ni OIDC (voir `docs/security.md`).
+## Pourquoi un script + Terraform
+
+Le Learner Lab applique une SCP qui refuse `s3:GetBucketObjectLockConfiguration`. Le fournisseur AWS appelle cette API après la création de toute ressource `aws_s3_bucket` et échoue (vérifié dans le code du fournisseur 4.67, 5.30, 5.100 et 6.20 : l'erreur n'est tolérée que hors partition `aws`). Donc :
+
+1. `scripts/create-state-bucket.sh` crée le bucket avec l'AWS CLI (idempotent) ;
+2. `bootstrap/` lit le bucket via la source de données `aws_s3_bucket` et gère par Terraform le versioning, le chiffrement, le blocage public, les ACL, le cycle de vie et la politique HTTPS.
+
+Le lab interdit aussi la création de rôles IAM et de fournisseurs OIDC : le bootstrap n'en crée pas.
 
 ```bash
+scripts/create-state-bucket.sh cloud5 us-east-1
 cd bootstrap
 cp terraform.tfvars.example terraform.tfvars
 terraform init
-terraform plan
+terraform plan      # 6 ressources de configuration à créer
 terraform apply
 terraform output state_bucket
 ```
 
-`prevent_destroy` protège le bucket. En fin de projet : retirer ce bloc, puis vider le bucket et lancer `terraform destroy`.
+`terraform destroy` dans ce dossier retire la configuration mais **ne supprime pas** le bucket. En fin de projet : `aws s3 rb s3://<bucket> --force` après avoir détruit tous les environnements (versions comprises : vider via la console si nécessaire).
