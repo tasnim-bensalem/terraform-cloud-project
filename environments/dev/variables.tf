@@ -32,3 +32,8 @@ variable "nat_gateway_mode" {
   type    = string
   default = "single"
 }
+
+variable "allowed_ingress_cidrs" {
+  type    = list(string)
+  default = ["0.0.0.0/0"]
+}
