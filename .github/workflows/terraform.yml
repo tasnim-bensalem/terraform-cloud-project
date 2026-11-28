@@ -1,0 +1,215 @@
+name: Terraform
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "modules/**"
+      - "environments/**"
+      - ".github/**"
+  push:
+    branches: [main]
+    paths:
+      - "modules/**"
+      - "environments/**"
+      - ".github/**"
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Environnement ciblé
+        type: choice
+        options: [dev, test, prod]
+        default: dev
+      action:
+        description: "plan seul, apply, ou destroy (destruction après la démo)"
+        type: choice
+        options: [plan, apply, destroy]
+        default: plan
+
+permissions:
+  contents: read
+
+env:
+  TF_VERSION: "1.12.2"
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+
+jobs:
+  # 1-6 : contrôles statiques, sans accès au cloud.
+  static-checks:
+    name: fmt + validate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Récupérer le dépôt
+        uses: actions/checkout@v4
+
+      - name: Installer Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: terraform fmt -check
+        run: terraform fmt -check -recursive -diff
+
+      - name: terraform init (sans backend) + validate
+        run: |
+          for env in dev test prod; do
+            echo "::group::validate $env"
+            terraform -chdir="environments/$env" init -backend=false -input=false
+            terraform -chdir="environments/$env" validate
+            echo "::endgroup::"
+          done
+
+      - name: terraform test (fournisseur simulé, sans cloud)
+        run: |
+          terraform -chdir=modules/network init -backend=false -input=false
+          terraform -chdir=modules/network test
+          terraform -chdir=environments/dev test
+
+  # 7-8 : plan par environnement, publié en artefact, en résumé de job et en commentaire de PR.
+  plan:
+    name: plan (${{ matrix.environment }})
+    needs: static-checks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write       # OIDC
+      pull-requests: write  # commentaire du plan
+    strategy:
+      fail-fast: false
+      matrix:
+        environment: ${{ github.event_name == 'workflow_dispatch' && fromJSON(format('["{0}"]', inputs.environment)) || fromJSON('["dev","test","prod"]') }}
+    concurrency:
+      group: tf-plan-${{ matrix.environment }}-${{ github.ref }}
+      cancel-in-progress: true
+    defaults:
+      run:
+        working-directory: environments/${{ matrix.environment }}
+    steps:
+      - name: Récupérer le dépôt
+        uses: actions/checkout@v4
+
+      - name: Installer Terraform, authentification et init
+        uses: ./.github/actions/terraform-setup
+        with:
+          environment: ${{ matrix.environment }}
+          role-arn: ${{ vars.AWS_PLAN_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          state-bucket: ${{ vars.TF_STATE_BUCKET }}
+          terraform-version: ${{ env.TF_VERSION }}
+
+      - name: terraform validate
+        run: terraform validate -no-color
+
+      - name: terraform plan
+        run: |
+          FLAGS=""
+          if [ "${{ inputs.action }}" = "destroy" ]; then FLAGS="-destroy"; fi
+          terraform plan -input=false -no-color -lock-timeout=5m $FLAGS -out=tfplan
+          terraform show -no-color tfplan > plan.txt
+
+      - name: Résumé du plan
+        run: |
+          {
+            echo "## Plan Terraform : \`${{ matrix.environment }}\`"
+            echo '```'
+            grep -E '^(Plan:|No changes|Changes to Outputs)' plan.txt || true
+            echo '```'
+            echo "<details><summary>Plan complet</summary>"
+            echo
+            echo '```hcl'
+            head -c 60000 plan.txt
+            echo '```'
+            echo "</details>"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publier le plan (artefact)
+        uses: actions/upload-artifact@v4
+        with:
+          name: tfplan-${{ matrix.environment }}
+          path: |
+            environments/${{ matrix.environment }}/tfplan
+            environments/${{ matrix.environment }}/plan.txt
+          retention-days: 5
+
+      - name: Commenter la Pull Request
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        env:
+          ENVIRONMENT: ${{ matrix.environment }}
+        with:
+          script: |
+            const fs = require('fs');
+            const env = process.env.ENVIRONMENT;
+            const plan = fs.readFileSync(`environments/${env}/plan.txt`, 'utf8');
+            const summary = (plan.match(/^(Plan:.*|No changes.*)$/m) || ['(voir le plan)'])[0];
+            const marker = `<!-- terraform-plan-${env} -->`;
+            const body = [
+              marker,
+              `### Terraform plan : \`${env}\``,
+              `**${summary}**`,
+              '<details><summary>Afficher le plan</summary>',
+              '',
+              '```hcl',
+              plan.length > 60000 ? plan.slice(0, 60000) + '\n... (tronqué, voir l\'artefact)' : plan,
+              '```',
+              '</details>',
+            ].join('\n');
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+            const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number });
+            const existing = comments.find(c => c.body && c.body.includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
+            } else {
+              await github.rest.issues.createComment({ owner, repo, issue_number, body });
+            }
+
+  # 9 : apply contrôlé. dev automatique après merge ; test et prod soumis aux
+  # reviewers des GitHub Environments. prod uniquement depuis main.
+  apply-dev:
+    name: apply (dev)
+    needs: plan
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_dispatch' && inputs.environment == 'dev' && inputs.action != 'plan')
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/terraform-apply.yml
+    with:
+      environment: dev
+      terraform-version: "1.12.2"
+
+  apply-test:
+    name: apply (test)
+    needs: [plan, apply-dev]
+    if: >-
+      always() && needs.plan.result == 'success' && (
+        (github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.apply-dev.result == 'success') ||
+        (github.event_name == 'workflow_dispatch' && inputs.environment == 'test' && inputs.action != 'plan')
+      )
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/terraform-apply.yml
+    with:
+      environment: test
+      terraform-version: "1.12.2"
+
+  apply-prod:
+    name: apply (prod)
+    needs: [plan, apply-test]
+    if: >-
+      always() && needs.plan.result == 'success' && github.ref == 'refs/heads/main' && (
+        (github.event_name == 'push' && needs.apply-test.result == 'success') ||
+        (github.event_name == 'workflow_dispatch' && inputs.environment == 'prod' && inputs.action != 'plan')
+      )
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/terraform-apply.yml
+    with:
+      environment: prod
+      terraform-version: "1.12.2"

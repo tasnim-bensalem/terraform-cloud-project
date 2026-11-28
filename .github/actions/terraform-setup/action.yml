@@ -1,0 +1,40 @@
+name: Terraform setup
+description: Installe Terraform, s'authentifie sur AWS par OIDC et initialise le backend d'un environnement.
+
+inputs:
+  environment:
+    description: Environnement ciblé (dev, test, prod)
+    required: true
+  role-arn:
+    description: Rôle IAM à assumer par OIDC
+    required: true
+  aws-region:
+    description: Région AWS
+    required: true
+  state-bucket:
+    description: Bucket S3 du backend
+    required: true
+  terraform-version:
+    description: Version de Terraform
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Installer Terraform
+      uses: hashicorp/setup-terraform@v3
+      with:
+        terraform_version: ${{ inputs.terraform-version }}
+        terraform_wrapper: false
+
+    - name: Authentification AWS (OIDC, sans clé d'accès)
+      uses: aws-actions/configure-aws-credentials@v4
+      with:
+        role-to-assume: ${{ inputs.role-arn }}
+        role-session-name: gha-${{ inputs.environment }}-${{ github.run_id }}
+        aws-region: ${{ inputs.aws-region }}
+
+    - name: terraform init
+      shell: bash
+      working-directory: environments/${{ inputs.environment }}
+      run: terraform init -input=false -backend-config="bucket=${{ inputs.state-bucket }}"

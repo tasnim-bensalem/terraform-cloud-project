@@ -1,0 +1,30 @@
+# Terraform : jamais de dossier .terraform ni d'état dans Git
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+plan.txt
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraformrc
+terraform.rc
+
+# Variables locales et secrets
+bootstrap/terraform.tfvars
+*.auto.tfvars
+*.local.tfvars
+*secret*.tfvars
+.env
+.env.*
+*.pem
+*.key
+
+# Éditeurs / OS
+.idea/
+.vscode/
+.DS_Store

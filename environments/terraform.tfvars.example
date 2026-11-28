@@ -1,0 +1,25 @@
+# Modèle de variables pour un environnement. Copier dans environments/<env>/terraform.tfvars.
+# Ne JAMAIS mettre de mot de passe, clé d'accès ou jeton ici : le mot de passe RDS
+# est généré et stocké par AWS Secrets Manager, l'authentification passe par OIDC/SSO.
+
+aws_region   = "eu-west-3"     # Région de déploiement
+project_name = "cloud5"        # Préfixe de nommage (3-12 caractères)
+environment  = "dev"           # dev | test | prod
+owner        = "equipe-cloud5" # Tag Owner
+
+vpc_cidr         = "10.20.0.0/16" # Un /16 distinct par environnement
+az_count         = 2              # 2 ou 3 zones
+nat_gateway_mode = "single"       # single (économique) | one_per_az (HA)
+
+allowed_ingress_cidrs = ["0.0.0.0/0"] # Sources autorisées vers l'ALB
+# certificate_arn     = "arn:aws:acm:eu-west-3:123456789012:certificate/xxxx" # Active HTTPS
+
+instance_type = "t3.micro" # t3/t3a nano -> medium
+min_size      = 2          # >= 2 pour la haute disponibilité
+max_size      = 4
+
+db_instance_class        = "db.t3.micro"
+db_multi_az              = false
+db_backup_retention_days = 1
+
+protect_resources = false # true en prod : deletion protection + snapshot final

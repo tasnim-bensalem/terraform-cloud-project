@@ -1,0 +1,29 @@
+#!/bin/bash
+# Application de démonstration : nginx affichant l'instance qui répond.
+set -euxo pipefail
+
+dnf -y update
+dnf -y install nginx
+
+# Métadonnées via IMDSv2 (jeton obligatoire).
+TOKEN=$(curl -sX PUT "http://169.254.169.254/latest/api/token" -H "X-aws-ec2-metadata-token-ttl-seconds: 300")
+md() { curl -s -H "X-aws-ec2-metadata-token: $TOKEN" "http://169.254.169.254/latest/meta-data/$1"; }
+INSTANCE_ID=$(md instance-id)
+AZ=$(md placement/availability-zone)
+PRIVATE_IP=$(md local-ipv4)
+
+cat > /usr/share/nginx/html/index.html <<HTML
+<!doctype html>
+<html lang="fr">
+<head><meta charset="utf-8"><title>${project_name} - ${environment}</title></head>
+<body style="font-family: sans-serif; margin: 3rem;">
+  <h1>Terraform Cloud Project</h1>
+  <p>Environnement : <strong>${environment}</strong></p>
+  <p>Host : <strong>$(hostname)</strong></p>
+  <p>Instance : <strong>$INSTANCE_ID</strong></p>
+  <p>Zone : <strong>$AZ</strong> &middot; IP privée : $PRIVATE_IP</p>
+</body>
+</html>
+HTML
+
+systemctl enable --now nginx

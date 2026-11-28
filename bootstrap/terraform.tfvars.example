@@ -1,0 +1,4 @@
+# Copier en terraform.tfvars (ignoré par Git) puis : terraform init && terraform apply
+aws_region   = "us-east-1"
+project_name = "cloud5"
+owner        = "tasnim-chaima"
