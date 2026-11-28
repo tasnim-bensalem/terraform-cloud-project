@@ -179,3 +179,4 @@ Limites :
 | `destroy` bloqué sur le bucket | `force_destroy` est `false` en prod : vider le bucket (versions comprises) ou passer `protect_resources = false`. |
 | `InvalidParameterCombination` RDS | Version PostgreSQL non disponible pour la classe : ajuster `engine_version` dans le module. |
 | Accès refusé dans le pipeline | Voir le tableau de dépannage de [docs/cicd.md](docs/cicd.md). |
+- Mettre a jour les secrets AWS_* a chaque nouvelle session du lab.
