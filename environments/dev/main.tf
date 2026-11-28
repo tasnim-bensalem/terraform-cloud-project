@@ -34,3 +34,18 @@ module "load_balancer" {
   public_subnet_ids = module.network.public_subnet_ids
   security_group_id = module.security.alb_security_group_id
 }
+
+module "compute" {
+  source                = "../../modules/compute"
+  name_prefix           = local.name_prefix
+  project_name          = var.project_name
+  environment           = var.environment
+  app_subnet_ids        = module.network.app_subnet_ids
+  security_group_id     = module.security.app_security_group_id
+  instance_profile_name = var.instance_profile_name
+  target_group_arns     = [module.load_balancer.target_group_arn]
+  instance_type         = var.instance_type
+  min_size              = var.min_size
+  max_size              = var.max_size
+  tags                  = local.common_tags
+}

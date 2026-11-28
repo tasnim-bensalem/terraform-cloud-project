@@ -10,3 +10,5 @@ output "db_security_group_id" { value = module.security.db_security_group_id }
 
 output "alb_url" { value = module.load_balancer.alb_url }
 output "target_group_arn" { value = module.load_balancer.target_group_arn }
+
+output "autoscaling_group_name" { value = module.compute.autoscaling_group_name }
