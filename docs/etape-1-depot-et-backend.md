@@ -86,22 +86,25 @@ aws sts get-caller-identity            # affiche l'ID de compte et le rôle vocl
 
 ## 6. Créer le bucket d'état (tasnim, compte hôte)
 
-Sur une branche (voir §4), dans le dossier du projet :
+> Le Learner Lab refuse une permission S3 (`GetBucketObjectLockConfiguration`) que Terraform utilise après la création d'un bucket. Le bucket est donc **créé par un script AWS CLI**, puis **Terraform applique toute sa configuration de sécurité**. Détails : `bootstrap/README.md`.
+
+Sur une branche (voir §4), depuis la racine du projet :
 
 ```bash
+scripts/create-state-bucket.sh cloud5 us-east-1   # crée le bucket s'il n'existe pas (sinon ne fait rien)
 cd bootstrap
-cp terraform.tfvars.example terraform.tfvars   # fichier local, ignoré par Git
-terraform init                                 # télécharge le fournisseur AWS (état local pour ce dossier)
-terraform fmt -check                           # vérifie le formatage
-terraform validate                             # vérifie la syntaxe et les types
-terraform plan                                 # montre ce qui sera créé : 6 ressources S3, rien d'autre
-terraform apply                                # taper "yes" après relecture du plan
-terraform output state_bucket                  # nom du bucket, ex. cloud5-tfstate-123456789012
+cp terraform.tfvars.example terraform.tfvars      # fichier local, ignoré par Git
+terraform init                                    # télécharge le fournisseur AWS (état local pour ce dossier)
+terraform fmt -check                              # vérifie le formatage
+terraform validate                                # vérifie la syntaxe et les types
+terraform plan                                    # 6 ressources de configuration à créer, aucune suppression
+terraform apply                                   # taper "yes" après relecture du plan
+terraform output state_bucket                     # nom du bucket, ex. cloud5-tfstate-123456789012
 ```
 
-Ce qui est créé : un bucket S3 privé, versionné, chiffré, qui refuse les connexions non HTTPS. Coût : quelques centimes au plus.
+Ce qui est configuré : bucket privé, versionné, chiffré, qui refuse les connexions non HTTPS, avec un historique de 90 jours. Coût : quelques centimes au plus.
 
-Vérifier dans la console AWS : **S3 → cloud5-tfstate-… → Properties** (Versioning *Enabled*, Default encryption *SSE-KMS*) et **Permissions** (Block all public access *On*). Faites ici la capture « Backend distant » demandée.
+Vérifier dans la console AWS : **S3 → cloud5-tfstate-… → Properties** (Versioning *Enabled*, Default encryption *SSE-KMS*) et **Permissions** (Block all public access *On*). Faites ici la capture « Backend distant ».
 
 Committer le fichier de verrouillage des fournisseurs (pas l'état) :
 
@@ -111,7 +114,7 @@ git commit -m "chore(bootstrap): verrouille la version du fournisseur AWS"
 git push
 ```
 
-`bootstrap/terraform.tfstate` reste **uniquement sur le PC de tasnim** (il est ignoré par Git). Il ne contient aucun secret, mais gardez-le : il sert à modifier ou supprimer le bucket plus tard.
+`bootstrap/terraform.tfstate` reste **uniquement sur le PC de tasnim** (il est ignoré par Git). Il ne contient aucun secret, mais gardez-le : il sert à modifier cette configuration plus tard.
 
 ## 7. Et chaima ?
 
@@ -125,4 +128,4 @@ git push
 | `ExpiredToken` / `InvalidClientTokenId` | Session de lab expirée : refaire le §5. |
 | `AccessDenied` sur une région | Utiliser `us-east-1` (ou `us-west-2`). |
 | `BucketAlreadyOwnedByYou` | Le bucket existe déjà dans ce compte : ne pas relancer le bootstrap ailleurs. |
-| `Instance cannot be destroyed` (prevent_destroy) | Normal : le bucket d'état est protégé volontairement. |
+| `AccessDenied ... GetBucketObjectLockConfiguration` | Limite du Learner Lab : créer le bucket avec `scripts/create-state-bucket.sh`, jamais avec une ressource `aws_s3_bucket`. |

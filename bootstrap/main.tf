@@ -1,7 +1,12 @@
 # Bootstrap du backend Terraform pour AWS Academy Learner Lab.
-# Le lab interdit la création de rôles IAM et de fournisseurs OIDC : ce bootstrap
-# ne crée donc que le bucket d'état. L'accès est limité de fait au compte du lab
-# (bucket privé, aucune politique d'accès externe).
+#
+# Contrainte du lab : une SCP refuse s3:GetBucketObjectLockConfiguration. Or le
+# fournisseur AWS appelle cette API à chaque lecture d'une ressource "aws_s3_bucket"
+# (toutes versions 4.x, 5.x, 6.x) et échoue. Solution retenue :
+#   1. le bucket est CRÉÉ par scripts/create-state-bucket.sh (AWS CLI) ;
+#   2. Terraform le LIT via la source de données "aws_s3_bucket" (n'appelle pas
+#      l'API refusée) et GÈRE toute sa configuration de sécurité ci-dessous.
+# Le lab interdit aussi la création de rôles IAM et d'OIDC : aucun n'est créé ici.
 
 data "aws_caller_identity" "current" {}
 
@@ -10,17 +15,22 @@ locals {
   state_bucket = "${var.project_name}-tfstate-${data.aws_caller_identity.current.account_id}"
 }
 
-resource "aws_s3_bucket" "state" {
+data "aws_s3_bucket" "state" {
   bucket = local.state_bucket
+}
 
-  # Empêche un "terraform destroy" accidentel de supprimer l'historique de l'état.
+# Ancienne version de ce fichier : le bucket était une ressource. Ce bloc retire
+# l'entrée de l'état SANS supprimer le bucket dans AWS.
+removed {
+  from = aws_s3_bucket.state
+
   lifecycle {
-    prevent_destroy = true
+    destroy = false
   }
 }
 
 resource "aws_s3_bucket_public_access_block" "state" {
-  bucket                  = aws_s3_bucket.state.id
+  bucket                  = data.aws_s3_bucket.state.id
   block_public_acls       = true
   block_public_policy     = true
   ignore_public_acls      = true
@@ -28,21 +38,21 @@ resource "aws_s3_bucket_public_access_block" "state" {
 }
 
 resource "aws_s3_bucket_ownership_controls" "state" {
-  bucket = aws_s3_bucket.state.id
+  bucket = data.aws_s3_bucket.state.id
   rule {
     object_ownership = "BucketOwnerEnforced" # ACL désactivées
   }
 }
 
 resource "aws_s3_bucket_versioning" "state" {
-  bucket = aws_s3_bucket.state.id
+  bucket = data.aws_s3_bucket.state.id
   versioning_configuration {
     status = "Enabled"
   }
 }
 
 resource "aws_s3_bucket_server_side_encryption_configuration" "state" {
-  bucket = aws_s3_bucket.state.id
+  bucket = data.aws_s3_bucket.state.id
   rule {
     apply_server_side_encryption_by_default {
       sse_algorithm = "aws:kms" # clé gérée par AWS (aws/s3), sans coût de clé dédiée
@@ -52,7 +62,7 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "state" {
 }
 
 resource "aws_s3_bucket_lifecycle_configuration" "state" {
-  bucket = aws_s3_bucket.state.id
+  bucket = data.aws_s3_bucket.state.id
 
   rule {
     id     = "keep-90-days-of-history"
@@ -71,7 +81,7 @@ data "aws_iam_policy_document" "state_bucket" {
     sid       = "DenyInsecureTransport"
     effect    = "Deny"
     actions   = ["s3:*"]
-    resources = [aws_s3_bucket.state.arn, "${aws_s3_bucket.state.arn}/*"]
+    resources = [data.aws_s3_bucket.state.arn, "${data.aws_s3_bucket.state.arn}/*"]
     principals {
       type        = "*"
       identifiers = ["*"]
@@ -85,7 +95,7 @@ data "aws_iam_policy_document" "state_bucket" {
 }
 
 resource "aws_s3_bucket_policy" "state" {
-  bucket     = aws_s3_bucket.state.id
+  bucket     = data.aws_s3_bucket.state.id
   policy     = data.aws_iam_policy_document.state_bucket.json
   depends_on = [aws_s3_bucket_public_access_block.state]
 }
