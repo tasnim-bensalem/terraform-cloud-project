@@ -55,3 +55,8 @@ variable "instance_profile_name" {
   type        = string
   default     = "LabInstanceProfile"
 }
+
+variable "db_instance_class" {
+  type    = string
+  default = "db.t3.micro"
+}

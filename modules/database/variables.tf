@@ -97,3 +97,9 @@ variable "tags" {
   type        = map(string)
   default     = {}
 }
+
+variable "manage_master_user_password" {
+  description = "true : Secrets Manager. false : genere par Terraform (Learner Lab)."
+  type        = bool
+  default     = true
+}

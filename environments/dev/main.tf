@@ -49,3 +49,16 @@ module "compute" {
   max_size              = var.max_size
   tags                  = local.common_tags
 }
+
+module "database" {
+  source                      = "../../modules/database"
+  name_prefix                 = local.name_prefix
+  db_subnet_ids               = module.network.db_subnet_ids
+  security_group_id           = module.security.db_security_group_id
+  db_instance_class           = var.db_instance_class
+  multi_az                    = false
+  manage_master_user_password = false
+  deletion_protection         = false
+  skip_final_snapshot         = true
+  tags                        = local.common_tags
+}

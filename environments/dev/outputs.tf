@@ -12,3 +12,10 @@ output "alb_url" { value = module.load_balancer.alb_url }
 output "target_group_arn" { value = module.load_balancer.target_group_arn }
 
 output "autoscaling_group_name" { value = module.compute.autoscaling_group_name }
+
+output "db_endpoint" { value = module.database.db_endpoint }
+output "db_username" { value = module.database.db_username }
+output "db_password" {
+  value     = module.database.master_password
+  sensitive = true
+}
