@@ -1,8 +1,8 @@
-# prod : environnement final, haute disponibilité (NAT par zone, RDS Multi-AZ).
-aws_region   = "eu-west-3"
+# prod : haute disponibilite et protections.
+aws_region   = "us-east-1"
 project_name = "cloud5"
 environment  = "prod"
-owner        = "equipe-cloud5"
+owner        = "tasnim-chaima"
 
 vpc_cidr         = "10.40.0.0/16"
 nat_gateway_mode = "one_per_az"
@@ -16,6 +16,3 @@ db_multi_az              = true
 db_backup_retention_days = 7
 
 protect_resources = true
-
-# HTTPS : renseigner un certificat ACM validé pour votre domaine.
-# certificate_arn = "arn:aws:acm:eu-west-3:<account_id>:certificate/<id>"
