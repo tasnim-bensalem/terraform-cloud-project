@@ -1,27 +1,22 @@
 name: Terraform
 
+# Learner Lab : OIDC et roles IAM interdits. Identifiants de session (~4 h) dans les secrets
+# AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN, a renouveler a chaque session.
+
 on:
   pull_request:
     branches: [main]
-    paths:
-      - "modules/**"
-      - "environments/**"
-      - ".github/**"
   push:
     branches: [main]
-    paths:
-      - "modules/**"
-      - "environments/**"
-      - ".github/**"
   workflow_dispatch:
     inputs:
       environment:
-        description: Environnement ciblé
+        description: Environnement cible
         type: choice
         options: [dev, test, prod]
         default: dev
       action:
-        description: "plan seul, apply, ou destroy (destruction après la démo)"
+        description: plan seul, apply ou destroy
         type: choice
         options: [plan, apply, destroy]
         default: plan
@@ -33,14 +28,15 @@ env:
   TF_VERSION: "1.12.2"
   TF_IN_AUTOMATION: "true"
   TF_INPUT: "false"
+  AWS_REGION: us-east-1
+  AWS_DEFAULT_REGION: us-east-1
 
 jobs:
-  # 1-6 : contrôles statiques, sans accès au cloud.
-  static-checks:
-    name: fmt + validate
+  checks:
+    name: fmt + validate + tests
     runs-on: ubuntu-latest
     steps:
-      - name: Récupérer le dépôt
+      - name: Recuperer le depot
         uses: actions/checkout@v4
 
       - name: Installer Terraform
@@ -55,49 +51,58 @@ jobs:
       - name: terraform init (sans backend) + validate
         run: |
           for env in dev test prod; do
-            echo "::group::validate $env"
-            terraform -chdir="environments/$env" init -backend=false -input=false
+            echo "::group::$env"
+            terraform -chdir="environments/$env" init -backend=false
             terraform -chdir="environments/$env" validate
             echo "::endgroup::"
           done
 
-      - name: terraform test (fournisseur simulé, sans cloud)
+      - name: terraform test (fournisseur simule)
         run: |
-          terraform -chdir=modules/network init -backend=false -input=false
+          terraform -chdir=modules/network init -backend=false
           terraform -chdir=modules/network test
           terraform -chdir=environments/dev test
 
-  # 7-8 : plan par environnement, publié en artefact, en résumé de job et en commentaire de PR.
   plan:
     name: plan (${{ matrix.environment }})
-    needs: static-checks
+    needs: checks
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      id-token: write       # OIDC
-      pull-requests: write  # commentaire du plan
+      pull-requests: write
     strategy:
       fail-fast: false
       matrix:
         environment: ${{ github.event_name == 'workflow_dispatch' && fromJSON(format('["{0}"]', inputs.environment)) || fromJSON('["dev","test","prod"]') }}
     concurrency:
-      group: tf-plan-${{ matrix.environment }}-${{ github.ref }}
-      cancel-in-progress: true
+      group: tf-${{ matrix.environment }}
+      cancel-in-progress: false
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      AWS_SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
     defaults:
       run:
         working-directory: environments/${{ matrix.environment }}
     steps:
-      - name: Récupérer le dépôt
+      - name: Recuperer le depot
         uses: actions/checkout@v4
 
-      - name: Installer Terraform, authentification et init
-        uses: ./.github/actions/terraform-setup
+      - name: Installer Terraform
+        uses: hashicorp/setup-terraform@v3
         with:
-          environment: ${{ matrix.environment }}
-          role-arn: ${{ vars.AWS_PLAN_ROLE_ARN }}
-          aws-region: ${{ vars.AWS_REGION }}
-          state-bucket: ${{ vars.TF_STATE_BUCKET }}
-          terraform-version: ${{ env.TF_VERSION }}
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Verifier les identifiants du lab
+        run: |
+          if ! aws sts get-caller-identity --query Account --output text; then
+            echo "::error::Identifiants AWS absents ou expires : mettez a jour les secrets AWS_*."
+            exit 1
+          fi
+
+      - name: terraform init
+        run: terraform init -backend-config=backend.hcl
 
       - name: terraform validate
         run: terraform validate -no-color
@@ -106,15 +111,15 @@ jobs:
         run: |
           FLAGS=""
           if [ "${{ inputs.action }}" = "destroy" ]; then FLAGS="-destroy"; fi
-          terraform plan -input=false -no-color -lock-timeout=5m $FLAGS -out=tfplan
+          terraform plan -no-color -lock-timeout=5m $FLAGS -out=tfplan
           terraform show -no-color tfplan > plan.txt
 
-      - name: Résumé du plan
+      - name: Resume du plan
         run: |
           {
             echo "## Plan Terraform : \`${{ matrix.environment }}\`"
             echo '```'
-            grep -E '^(Plan:|No changes|Changes to Outputs)' plan.txt || true
+            grep -E '^(Plan:|No changes)' plan.txt || true
             echo '```'
             echo "<details><summary>Plan complet</summary>"
             echo
@@ -131,7 +136,7 @@ jobs:
           path: |
             environments/${{ matrix.environment }}/tfplan
             environments/${{ matrix.environment }}/plan.txt
-          retention-days: 5
+          retention-days: 1
 
       - name: Commenter la Pull Request
         if: github.event_name == 'pull_request'
@@ -152,7 +157,7 @@ jobs:
               '<details><summary>Afficher le plan</summary>',
               '',
               '```hcl',
-              plan.length > 60000 ? plan.slice(0, 60000) + '\n... (tronqué, voir l\'artefact)' : plan,
+              plan.length > 60000 ? plan.slice(0, 60000) + '\n... (tronque, voir artefact)' : plan,
               '```',
               '</details>',
             ].join('\n');
@@ -166,50 +171,47 @@ jobs:
               await github.rest.issues.createComment({ owner, repo, issue_number, body });
             }
 
-  # 9 : apply contrôlé. dev automatique après merge ; test et prod soumis aux
-  # reviewers des GitHub Environments. prod uniquement depuis main.
-  apply-dev:
-    name: apply (dev)
+  apply:
+    name: ${{ inputs.action }} (${{ inputs.environment }})
     needs: plan
-    if: >-
-      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'workflow_dispatch' && inputs.environment == 'dev' && inputs.action != 'plan')
-    permissions:
-      contents: read
-      id-token: write
-    uses: ./.github/workflows/terraform-apply.yml
-    with:
-      environment: dev
-      terraform-version: "1.12.2"
+    if: github.event_name == 'workflow_dispatch' && inputs.action != 'plan' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment:
+      name: ${{ inputs.environment }}
+    concurrency:
+      group: tf-${{ inputs.environment }}
+      cancel-in-progress: false
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      AWS_SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
+    defaults:
+      run:
+        working-directory: environments/${{ inputs.environment }}
+    steps:
+      - name: Recuperer le depot
+        uses: actions/checkout@v4
 
-  apply-test:
-    name: apply (test)
-    needs: [plan, apply-dev]
-    if: >-
-      always() && needs.plan.result == 'success' && (
-        (github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.apply-dev.result == 'success') ||
-        (github.event_name == 'workflow_dispatch' && inputs.environment == 'test' && inputs.action != 'plan')
-      )
-    permissions:
-      contents: read
-      id-token: write
-    uses: ./.github/workflows/terraform-apply.yml
-    with:
-      environment: test
-      terraform-version: "1.12.2"
+      - name: Installer Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
 
-  apply-prod:
-    name: apply (prod)
-    needs: [plan, apply-test]
-    if: >-
-      always() && needs.plan.result == 'success' && github.ref == 'refs/heads/main' && (
-        (github.event_name == 'push' && needs.apply-test.result == 'success') ||
-        (github.event_name == 'workflow_dispatch' && inputs.environment == 'prod' && inputs.action != 'plan')
-      )
-    permissions:
-      contents: read
-      id-token: write
-    uses: ./.github/workflows/terraform-apply.yml
-    with:
-      environment: prod
-      terraform-version: "1.12.2"
+      - name: terraform init
+        run: terraform init -backend-config=backend.hcl
+
+      - name: Recuperer le plan approuve
+        uses: actions/download-artifact@v4
+        with:
+          name: tfplan-${{ inputs.environment }}
+          path: environments/${{ inputs.environment }}
+
+      - name: terraform apply (plan enregistre)
+        run: terraform apply -no-color -lock-timeout=5m tfplan
+
+      - name: Sorties
+        if: inputs.action == 'apply'
+        run: |
+          echo "## ${{ inputs.environment }} deploye" >> "$GITHUB_STEP_SUMMARY"
+          echo "URL : $(terraform output -raw alb_url)" >> "$GITHUB_STEP_SUMMARY"
