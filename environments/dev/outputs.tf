@@ -7,3 +7,6 @@ output "nat_public_ips" { value = module.network.nat_public_ips }
 output "alb_security_group_id" { value = module.security.alb_security_group_id }
 output "app_security_group_id" { value = module.security.app_security_group_id }
 output "db_security_group_id" { value = module.security.db_security_group_id }
+
+output "alb_url" { value = module.load_balancer.alb_url }
+output "target_group_arn" { value = module.load_balancer.target_group_arn }
